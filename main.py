@@ -7,21 +7,50 @@ from sumy.nlp.tokenizers import Tokenizer
 from sumy.summarizers.lsa import LsaSummarizer
 
 """
-A script to perform a web search, navigate to the first result,
-extract its content, and generate a summary.
+This script provides a command-line interface to perform a web search,
+navigate to the first organic search result, extract its text content,
+and generate a concise summary.
+
+It uses Playwright for browser automation and Sumy for text summarization.
 """
 
-def summarize(text, sentences_count=5):
-    """Generates an extractive summary of the given text."""
+def summarize(text: str, sentences_count: int = 5) -> str:
+    """
+    Generates an extractive summary of the given text.
+
+    Args:
+        text: The text content to be summarized.
+        sentences_count: The number of sentences desired in the summary.
+
+    Returns:
+        A string containing the summarized text.
+    """
     parser = PlaintextParser.from_string(text, Tokenizer("english"))
     summarizer = LsaSummarizer()
     summary = summarizer(parser.document, sentences_count)
 
     return " ".join(str(sentence) for sentence in summary)
 
-async def main(query):
+async def main(query: str):
+    """
+    The main asynchronous routine that performs the web search and summarization.
+
+    It automates the following steps:
+    1. Launches a Firefox browser instance.
+    2. Navigates to DuckDuckGo.
+    3. Performs a search for the given query.
+    4. Finds the URL of the first organic result and navigates to it.
+    5. Extracts the text content of the page.
+    6. Generates and prints a 5-sentence summary of the content.
+    7. Closes the browser.
+
+    Args:
+        query: The search query to look up.
+    """
     async with async_playwright() as p:
-        # Using Firefox as it is more compatible with the execution environment.
+        # Using Firefox as it is more compatible with the sandboxed execution environment.
+        # Chromium-based browsers may require additional dependencies not present.
+        print("Launching browser...")
         browser = await p.firefox.launch()
         page = await browser.new_page()
 
@@ -29,16 +58,21 @@ async def main(query):
         await page.goto("https://duckduckgo.com/")
 
         print(f"Searching for '{query}'...")
-        # A reliable selector for DuckDuckGo's search input
-        await page.locator('input[name="q"]').fill(query)
-        await page.locator('input[name="q"]').press("Enter")
+        # Use a reliable selector for DuckDuckGo's search input field.
+        search_input_selector = 'input[name="q"]'
+        await page.locator(search_input_selector).fill(query)
+        await page.locator(search_input_selector).press("Enter")
 
-        print("Waiting for search results...")
-        # Wait for the first result to appear
-        await page.wait_for_selector('article[id^="r1-"]')
+        print("Waiting for search results to load...")
+        # This selector waits for the container of the first organic result.
+        # DuckDuckGo result articles have IDs like "r1-0", "r1-1", etc.
+        first_result_container_selector = 'article[id^="r1-"]'
+        await page.wait_for_selector(first_result_container_selector)
 
         # This selector targets the link within the title of the first organic result.
-        first_result_locator = page.locator('article[id^="r1-"] h2 > a').first
+        # It's constructed to be specific and robust against layout changes.
+        first_result_link_selector = f'{first_result_container_selector} h2 > a'
+        first_result_locator = page.locator(first_result_link_selector).first
 
         result_url = await first_result_locator.get_attribute("href")
         if not result_url:
@@ -50,15 +84,17 @@ async def main(query):
         print("Navigating to the result page...")
         await page.goto(result_url)
 
-        # Wait until the page is mostly idle
+        # Wait for the page to be mostly idle, ensuring all dynamic content has loaded.
         await page.wait_for_load_state("networkidle")
 
         print("\n--- Extracting Page Content ---")
+        # Extract the inner text from the entire body of the page.
         page_content = await page.locator('body').inner_text()
+        print("Content extracted successfully.")
 
-        print("Content extracted. Generating summary...")
-
+        print("Generating summary...")
         summary_text = summarize(page_content, 5)
+
         print("\n--- Summary (5 sentences) ---")
         print(summary_text)
         print("\n--- End of Summary ---")
